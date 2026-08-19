@@ -1,0 +1,66 @@
+#cloud-config
+# Test config exercising every requirement from the provisioning spec.
+# Replace hostname/user/password-hash/ssh key for real deployments -
+# see README.md for how to generate your own password hash.
+#
+# Things below are NOT obvious and were only found by actually testing this
+# on Alpine (see README.md "Alpine + cloud-init gotchas"):
+# - Alpine's privilege-escalation tool is `doas`, not `sudo` - `sudo` isn't
+#   installed by the base image at all. cloud-init has no built-in "doas"
+#   equivalent to the `sudo:` user field (that field only ever writes a
+#   /etc/sudoers.d drop-in, which does nothing without sudo itself
+#   installed), so passwordless doas access is configured by hand below via
+#   `packages` + `write_files`, in doas's own native config format.
+# - Alpine's ifupdown-ng does not ship resolvconf integration, so DNS
+#   settings from `network-config` alone silently only half-apply (first
+#   nameserver only, no search domain, and only because something else
+#   happened to have already written a resolv.conf earlier in boot).
+#   `manage_resolv_conf` makes cloud-init itself write /etc/resolv.conf,
+#   independent of ifupdown-ng.
+# - cloud-init's resizefs module needs `resize2fs`, which lives in
+#   `e2fsprogs-extra` - not installed by default, and not pulled in by
+#   `e2fsprogs` (which is installed, for mkfs/fsck). Without it, this module
+#   fails every boot ("ERROR: cloud-init failed to start" on console,
+#   `cloud-init status` stuck at `error`), even though `unattended.sh`
+#   already gives `setup-alpine` the whole disk for root (no ROOT_SIZE cap),
+#   so there is never anything to actually resize. Disabled outright below
+#   instead of installing a package for a step that would always be a no-op.
+
+hostname: alpine-test-01
+manage_etc_hosts: true
+resize_rootfs: false
+
+packages:
+  - doas
+
+users:
+  - name: admin
+    gecos: Admin User
+    passwd: $6$testsalt123$ZcVjExN69N.j2opOChcFQDyydCDNAR9A27gSUzI/vjLyHKgmSOSKvgW6T5PjcpWUGHsTiE/o.NTNVwg05slT6/
+    lock_passwd: false
+    # "adm" is a real Alpine group (log-directory read access). Alpine has
+    # no systemd/journald, so "systemd-journal" would just be silently
+    # created as a brand new, meaningless empty group if listed here - left
+    # out deliberately; see README.md.
+    groups: [adm]
+    shell: /bin/ash
+    ssh_authorized_keys:
+      - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE9951Q0vpDC4Ga0RNuhOPxMNMoO1G3LHkbhPKOJt3JR alpine-headless-test
+
+# doas equivalent of "admin ALL=(ALL) NOPASSWD:ALL". doas ignores comment-
+# only/missing config files rather than erroring, so this is the only
+# configuration needed - no separate "enable doas" step exists.
+write_files:
+  - path: /etc/doas.d/doas.conf
+    owner: 'root:root'
+    permissions: '0644'
+    content: |
+      permit nopass admin
+
+manage_resolv_conf: true
+resolv_conf:
+  nameservers: ['192.168.124.1', '1.1.1.1']
+  searchdomains: ['lab.internal']
+
+ssh_pwauth: false
+disable_root: true

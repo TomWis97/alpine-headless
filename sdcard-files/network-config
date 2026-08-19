@@ -1,0 +1,11 @@
+version: 2
+ethernets:
+  eth0:
+    addresses:
+      - 192.168.124.50/24
+    routes:
+      - to: 0.0.0.0/0
+        via: 192.168.124.1
+    nameservers:
+      addresses: [192.168.124.1, 1.1.1.1]
+      search: [lab.internal]
