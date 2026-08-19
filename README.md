@@ -30,16 +30,22 @@ step is Pi-only and could not be exercised on x86 - see "What's verified" below)
 | `headless.apkovl.tar.gz` | yes | Alpine headless-bootstrap overlay - brings up DHCP + a temporary root SSH server on first boot, before anything is installed. |
 | `unattended.sh` | yes | Runs automatically once ALHB's bootstrap SSH window closes. Does the `setup-alpine -m sys` disk install, installs+seeds cloud-init, reboots. |
 | `authorized_keys` | strongly recommended | Your SSH public key(s), one per line. Used for the **temporary bootstrap** root SSH session (before install). Without this, ALHB opens completely unauthenticated root SSH during that window - see Security notes. |
-| `user-data` | yes (or install does nothing) | Your cloud-init config: hostname, users, packages, etc. Copied into the installed system's NoCloud seed. |
-| `meta-data` | yes | Cloud-init instance-id/local-hostname. Minimal, rarely needs changing per-device beyond `instance-id`. |
+| `user-data` | yes (or install does nothing) | Your cloud-init config: users, packages, DNS, etc. Copied into the installed system's NoCloud seed. |
+| `meta-data` | yes | Cloud-init instance-id/local-hostname - the sole source of the hostname (see below). |
 | `network-config` | optional | Cloud-init network config (static IP etc). Omit for plain DHCP. |
 | `kernel-opts` | optional | Extra kernel cmdline parameters (space or newline separated), e.g. cgroup options. Fed into `setup-alpine`'s `KERNELOPTS`, the officially supported way to customize `cmdline.txt`. Omit to just get `quiet`. |
 | `opt-out` | recommended | Empty file. Disables ALHB's phone-home version-check/auto-update telemetry during the bootstrap window. |
 | `ssh_host_ed25519_key`, `ssh_host_ed25519_key.pub`, `ssh_host_rsa_key`, `ssh_host_rsa_key.pub` | recommended | Ship these **empty** (as provided). This forces ALHB to generate fresh, unique SSH host keys for the bootstrap session instead of reusing the keypair bundled in its git repo, which is public and identical across every ALHB user worldwide. See Security notes. |
 
-`instance-id` in `meta-data` and the hostname/user in `user-data` are per-device - for a
-real fleet you'll want a small script that stamps out one `sdcard-files/` variant per Pi
-(different hostname, IP, instance-id) rather than reusing one static copy for every card.
+`instance-id`/`local-hostname` in `meta-data` and the user in `user-data` are per-device -
+for a real fleet you'll want a small script that stamps out one `sdcard-files/` variant per
+Pi (different hostname, IP, instance-id) rather than reusing one static copy for every card.
+
+Note `user-data` deliberately has no `hostname:` field: cloud-init's hostname module falls
+back to `local-hostname` from `meta-data` when user-data doesn't set one, so setting it in
+both places would just be two sources of truth for the same value (verified: with only
+`meta-data`'s `local-hostname` set, `hostname`, `/etc/hostname`, and `/etc/hosts` all come
+out correct). Change the hostname in `meta-data` only.
 
 ## Provisioning a new Pi 2, step by step
 
@@ -119,8 +125,7 @@ system - no need to remove the card and use another computer:
   ssh-keygen -t ed25519 -f pi_deploy_key
   ```
 
-- **Static IP / nameserver / search domain**: edit `network-config` (cloud-init network
-  v2 format), e.g.:
+- **Static IP**: edit `network-config` (cloud-init network v2 format), e.g.:
   ```yaml
   version: 2
   ethernets:
@@ -130,16 +135,24 @@ system - no need to remove the card and use another computer:
       routes:
         - to: 0.0.0.0/0
           via: 192.168.1.1
-      nameservers:
-        addresses: [192.168.1.1, 1.1.1.1]
-        search: [your.domain]
   ```
   (Use `to: 0.0.0.0/0`, not netplan's `to: default` shorthand - untested against
   cloud-init's parser and not worth the risk when the explicit CIDR is unambiguous and
-  confirmed working.) This alone gets the IP/gateway/interface right, but **also add the
-  `manage_resolv_conf` block below to `user-data`**, or only the first nameserver (and no
-  search domain) will actually end up in `/etc/resolv.conf` - see "Alpine + cloud-init
-  gotchas".
+  confirmed working.)
+
+- **Nameserver / search domain**: set these in `user-data`'s `resolv_conf:` block, not in
+  `network-config`. A `nameservers:` stanza under `network-config` is deliberately not
+  shipped here - Alpine's `ifupdown-ng` has no `resolvconf` integration, so anything set
+  there only half-applies (see "Alpine + cloud-init gotchas"), and `resolv_conf:` in
+  `user-data` fully replaces it (verified: dropping `network-config`'s `nameservers:`
+  entirely still produces a correct `/etc/resolv.conf`, both nameservers and search domain,
+  from `resolv_conf:` alone):
+  ```yaml
+  manage_resolv_conf: true
+  resolv_conf:
+    nameservers: ['192.168.1.1', '1.1.1.1']
+    searchdomains: ['your.domain']
+  ```
 
   v1 works identically here and was the original choice, purely out of caution - Alpine's
   cloud-init distro handler hardcodes the "eni" (`/etc/network/interfaces`) renderer
@@ -174,8 +187,11 @@ if you rewrite `user-data` from scratch:
   but Alpine's `ifupdown-ng` has no `resolvconf` integration installed by default, so
   nothing ever turns those lines into `/etc/resolv.conf` - you're left with whatever a
   transient DHCP phase wrote earlier (one nameserver, no search domain), permanently.
-  Fix: also set `manage_resolv_conf: true` with a `resolv_conf:` block (as shipped) -
-  this makes cloud-init write `/etc/resolv.conf` itself, independent of ifupdown-ng.
+  Fix: set `manage_resolv_conf: true` with a `resolv_conf:` block in `user-data` (as
+  shipped) instead - this makes cloud-init write `/etc/resolv.conf` itself, independent of
+  ifupdown-ng, and does the whole job on its own (verified: with no `nameservers:` in
+  `network-config` at all, `resolv_conf:` alone still produces a fully correct
+  `/etc/resolv.conf`), which is why `network-config` carries no DNS settings here.
 - **`systemd-journal` isn't a real group on Alpine** (no systemd/journald at all). Adding
   a user to it doesn't error - cloud-init just silently creates a new, empty, meaningless
   group by that name. `adm` *is* a real, useful pre-existing Alpine group (log directory

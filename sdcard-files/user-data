@@ -16,7 +16,17 @@
 #   nameserver only, no search domain, and only because something else
 #   happened to have already written a resolv.conf earlier in boot).
 #   `manage_resolv_conf` makes cloud-init itself write /etc/resolv.conf,
-#   independent of ifupdown-ng.
+#   independent of ifupdown-ng - and does the whole job on its own, which
+#   is why `network-config` carries no `nameservers:` stanza of its own
+#   (verified: dropping it entirely still yields a correct resolv.conf,
+#   both nameservers and the search domain, from this block alone).
+# - `hostname:` is deliberately left unset here. cloud-init's hostname
+#   module falls back to the NoCloud datasource's `local-hostname` (set in
+#   meta-data) when user-data doesn't specify one, so setting it in both
+#   places is redundant (verified: with only meta-data's local-hostname
+#   set, `hostname`, /etc/hostname, and /etc/hosts all come out correct).
+#   meta-data is the natural single source of truth here since instance-id
+#   and hostname are both per-host identity, not shared config.
 # - cloud-init's resizefs module needs `resize2fs`, which lives in
 #   `e2fsprogs-extra` - not installed by default, and not pulled in by
 #   `e2fsprogs` (which is installed, for mkfs/fsck). Without it, this module
@@ -26,7 +36,6 @@
 #   so there is never anything to actually resize. Disabled outright below
 #   instead of installing a package for a step that would always be a no-op.
 
-hostname: alpine-test-01
 manage_etc_hosts: true
 resize_rootfs: false
 

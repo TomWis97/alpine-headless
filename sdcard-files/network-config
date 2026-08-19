@@ -1,3 +1,5 @@
+# DNS is intentionally not set here - see user-data's `resolv_conf:` block
+# and its accompanying comment for why.
 version: 2
 ethernets:
   eth0:
@@ -6,6 +8,3 @@ ethernets:
     routes:
       - to: 0.0.0.0/0
         via: 192.168.124.1
-    nameservers:
-      addresses: [192.168.124.1, 1.1.1.1]
-      search: [lab.internal]
